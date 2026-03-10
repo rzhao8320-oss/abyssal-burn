@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AbyssalBurn - 深渊燃烧</title>
+    <script src="https://cdn.jsdelivr.net/npm/ethers@5.7.2/dist/ethers.umd.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: system-ui, -apple-system, sans-serif;
+        }
+        body {
+            background: #0a0e27;
+            color: #fff;
+            padding: 20px;
+            max-width: 800px;
+            margin: 0 auto;
+        }
+        #app {
+            background: #121a30;
+            border-radius: 16px;
+            padding: 24px;
+        }
+        h1, h2 {
+            color: #e2e8f0;
+            margin: 16px 0;
+        }
+        button {
+            background: #6366f1;
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            border-radius: 8px;
+            font-size: 16px;
+            cursor: pointer;
+            margin: 8px 0;
+        }
+        button:hover {
+            background: #4f46e5;
+        }
+        input {
+            width: 100%;
+            padding: 12px;
+            border-radius: 8px;
+            border: 1px solid #334155;
+            background: #1e293b;
+            color: white;
+            margin: 8px 0;
+        }
+        #userInfo, #burnSection, #referralSection, #leaderboard {
+            margin: 20px 0;
+            padding: 16px;
+            background: #1e293b;
+            border-radius: 12px;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        th, td {
+            padding: 10px;
+            text-align: left;
+            border-bottom: 1px solid #334155;
+        }
+        th {
+            color: #94a3b8;
+        }
+    </style>
+</head>
+<body>
+    <div id="app">
+        <h1>🔥 AbyssalBurn 深渊燃烧</h1>
+        <button onclick="connectWallet()">连接钱包</button>
+        
+        <div id="userInfo" style="display:none;">
+            <p>地址：<span id="address"></span></p >
+            <p>累计分红：<span id="rewards">0</span> BNB</p >
+            <p>已燃烧：<span id="burned">0</span> ABYSS</p >
+        </div>
+        
+        <div id="burnSection">
+            <h2>立即燃烧</h2>
+            <input type="number" id="burnAmount" placeholder="输入ABYSS数量" min="0">
+            <button onclick="burnTokens()">燃烧</button>
+            <p>预计分红：<span id="estimatedReward">0</span> BNB</p >
+        </div>
+        
+        <div id="referralSection">
+            <h2>推荐链接</h2>
+            <input type="text" id="referralLink" readonly>
+            <button onclick="copyReferral()">复制链接</button>
+            <p>推荐人数：<span id="referralCount">0</span></p >
+            <p>推荐分红：<span id="referralRewards">0</span> BNB</p >
+        </div>
+        
+        <div id="leaderboard">
+            <h2>🔥 燃烧排行榜</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>排名</th>
+                        <th>地址</th>
+                        <th>燃烧量</th>
+                        <th>分红</th>
+                    </tr>
+                </thead>
+                <tbody id="leaderboardBody">
+                    <tr><td colspan="4">加载中...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+    
+    <script>
+        // ========== 这里替换成你的合约信息 ==========
+        const CONFIG = {
+            chainId: 56, // BSC主网
+            contractAddress: "0x21Ae262440E89b5e76C0e8f445CAc36AcB9315C3", // 你的合约地址
+            abi: [
+                // 从Remix复制你的完整ABI，这里先放核心方法
+                "function burn(uint256 amount) external",
+                "function pendingRewards(address account) external view returns (uint256)",
+                "function totalBurned(address account) external view returns (uint256)",
+                "function setReferrer(address referrer) external",
+                "function referralCount(address account) external view returns (uint256)",
+                "function referralRewards(address account) external view returns (uint256)"
+            ]
+        };
+
+        let provider;
+        let signer;
+        let address;
+        let contract;
+
+        // 连接钱包
+        async function connectWallet() {
+            if (!window.ethereum) return alert("请安装MetaMask钱包！");
+            
+            // 切换到BSC主网
+            await window.ethereum.request({
+                method: "wallet_addEthereumChain",
+                params: [{
+                    chainId: "0x38", // 56的十六进制
+                    chainName: "BNB Smart Chain Mainnet",
+                    nativeCurrency: { name: "BNB", symbol: "BNB", decimals: 18 },
+                    rpcUrls: ["https://bsc-dataseed1.binance.org/"],
+                    blockExplorerUrls: ["https://bscscan.com/"]
+                }]
+            });
+
+            provider = new ethers.providers.Web3Provider(window.ethereum);
+            await provider.send("eth_requestAccounts", []);
+            signer = provider.getSigner();
+            address = await signer.getAddress();
+            contract = new ethers.Contract(CONFIG.contractAddress, CONFIG.abi, signer);
+
+            // 显示用户信息
+            document.getElementById("address").textContent = address.slice(0, 6) + "..." + address.slice(-4);
+            document.getElementById("userInfo").style.display = "block";
+            
+            // 生成推荐链接
+            generateReferralLink();
+            // 加载用户数据
+            loadUserData();
+            // 绑定推荐人
+            bindReferrer();
+        }
+
+        // 加载用户数据
+        async function loadUserData() {
+            if (!contract) return;
+            
+            // 加载分红
+            const rewards = await contract.pendingRewards(address);
+            document.getElementById("rewards").textContent = ethers.utils.formatEther(rewards);
+            
+            // 加载燃烧量
+            const burned = await contract.totalBurned(address);
+            document.getElementById("burned").textContent = ethers.utils.formatEther(burned);
+            
+            // 加载推荐数据
+            const refCount = await contract.referralCount(address);
+            document.getElementById("referralCount").textContent = refCount;
+            
+            const refRewards = await contract.referralRewards(address);
+            document.getElementById("referralRewards").textContent = ethers.utils.formatEther(refRewards);
+        }
+
+        // 燃烧代币
+        async function burnTokens() {
+            if (!address) return alert("请先连接钱包！");
+            const amount = document.getElementById("burnAmount").value;
+            if (!amount || amount <= 0) return alert("请输入有效数量！");
+            
+            try {
+                const weiAmount = ethers.utils.parseUnits(amount, 18);
+                const tx = await contract.burn(weiAmount);
+                await tx.wait();
+                alert("🔥 燃烧成功！分红已发放！");
+                loadUserData();
+            } catch (e) {
+                alert("燃烧失败：" + e.message);
+            }
+        }
+
+        // 生成推荐链接
+        function generateReferralLink() {
+            if (!address) return;
+            const link = window.location.origin + window.location.pathname + "?ref=" + address;
+            document.getElementById("referralLink").value = link;
+        }
+
+        // 复制推荐链接
+        function copyReferral() {
+            const link = document.getElementById("referralLink");
+            link.select();
+            navigator.clipboard.writeText(link.value);
+            alert("✅ 推荐链接已复制！");
+        }
+
+        // 绑定推荐人
+        async function bindReferrer() {
+            if (!address) return;
+            const params = new URLSearchParams(window.location.search);
+            const ref = params.get("ref");
+            if (ref && ref !== address) {
+                try {
+                    await contract.setReferrer(ref);
+                    alert("✅ 推荐人绑定成功！");
+                } catch (e) {
+                    console.error("绑定推荐人失败：", e);
+                }
+            }
+        }
+
+        // 页面加载时执行
+        window.onload = () => {
+            bindReferrer();
+        };
+    </script>
+</body>
+</html>
